@@ -2,6 +2,7 @@ import { Injectable, ConflictException, UnauthorizedException, ForbiddenExceptio
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
+import { NotificationsService } from '../notifications/notifications.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
@@ -18,6 +19,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async register(dto: RegisterDto, ip: string) {
@@ -54,8 +56,13 @@ export class AuthService {
       }
     });
 
-    // TODO: Envoyer l'email de vérification via NotificationsService
-    this.logger.log(`[Dev] Verification Code for ${user.email}: ${otp}`);
+    this.notifications.sendVerificationEmail(
+      user.email,
+      user.firstName,
+      otp
+    ).catch(err =>
+      this.logger.error(`Échec envoi email vérification à ${user.email}`, err)
+    );
 
     await this.prisma.auditLog.create({
       data: {
@@ -148,7 +155,7 @@ export class AuthService {
     }
 
     if (user.status === 'BLOCKED') {
-      throw new ForbiddenException('Votre compte est bloqué. Contactez l\\'administration.');
+      throw new ForbiddenException("Votre compte est bloqué. Contactez l'administration.");
     }
 
     await this.prisma.user.update({
@@ -200,8 +207,15 @@ export class AuthService {
         }
       });
 
-      // TODO: Envoyer email reset (mock) via NotificationsService
-      this.logger.log(`[Dev] Reset token for ${user.email}: ${resetToken}`);
+      const frontendUrl = this.configService.get<string>('FRONTEND_URL') || 'http://localhost:4200';
+      const resetUrl = `${frontendUrl}/auth/reset-password?token=${resetToken}`;
+      this.notifications.sendPasswordResetEmail(
+        user.email,
+        user.firstName,
+        resetUrl
+      ).catch(err =>
+        this.logger.error(`Échec envoi email reset à ${user.email}`, err)
+      );
     }
 
     // Toujours retourner le même message pour des raisons de sécurité
@@ -253,7 +267,7 @@ export class AuthService {
   async resendVerification(email: string, ip: string) {
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user) {
-      return { message: 'Si l\\'email existe, un code a été envoyé.' };
+      return { message: "Si l'email existe, un code a été envoyé." };
     }
     
     if (user.isEmailVerified) {
@@ -275,8 +289,13 @@ export class AuthService {
       }
     });
 
-    // TODO: Envoyer email vérification via NotificationsService
-    this.logger.log(`[Dev] Resent Verification Code for ${user.email}: ${otp}`);
+    this.notifications.sendVerificationEmail(
+      user.email,
+      user.firstName,
+      otp
+    ).catch(err =>
+      this.logger.error(`Échec renvoi email vérification à ${user.email}`, err)
+    );
 
     return { message: 'Nouveau code de vérification envoyé.' };
   }

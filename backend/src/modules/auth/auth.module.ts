@@ -4,9 +4,13 @@ import { AuthController } from './auth.controller';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { JwtStrategy } from '../../common/strategies/jwt.strategy';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { AuditModule } from '../audit/audit.module';
+import { PassportModule } from '@nestjs/passport';
 
 @Module({
   imports: [
+    PassportModule,
     JwtModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
@@ -14,6 +18,8 @@ import { JwtStrategy } from '../../common/strategies/jwt.strategy';
         signOptions: { expiresIn: config.get<string>('jwt.expiresIn') || '24h' },
       }),
     }),
+    NotificationsModule,
+    AuditModule
   ],
   controllers: [AuthController],
   providers: [AuthService, JwtStrategy],

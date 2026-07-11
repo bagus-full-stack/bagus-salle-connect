@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../prisma/prisma.service';
 import Mailjet from 'node-mailjet';
+import * as nodemailer from 'nodemailer';
 
 @Injectable()
 export class NotificationsService {
@@ -56,13 +57,14 @@ export class NotificationsService {
     `;
   }
 
-  private async send(to: string, subject: string, html: string, text: string) {
+    private async send(to: string, subject: string, html: string, text: string) {
     try {
       const fromEmail = this.config.get<string>('mailjet.fromEmail') || 'noreply@sallesconnect.com';
       const fromName = this.config.get<string>('mailjet.fromName') || 'SallesConnect';
+      const apiKey = this.config.get<string>('mailjet.apiKey');
 
-      // Mock for development if no valid key is provided
-      if (this.config.get<string>('mailjet.apiKey') && this.config.get<string>('mailjet.apiKey') !== 'mock-key') {
+      if (apiKey && apiKey !== 'mock-key' && apiKey !== 'test') {
+        // Mode Production (Mailjet)
         await this.mailjet.post('send', { version: 'v3.1' }).request({
           Messages: [{
             From: {
@@ -75,13 +77,26 @@ export class NotificationsService {
             TextPart: text
           }]
         });
+        this.logger.log(`Email envoyé via Mailjet à ${to} : ${subject}`);
       } else {
-        this.logger.debug(`[MOCK EMAIL] To: ${to} | Subject: ${subject}`);
+        // Mode Développement (MailHog via Nodemailer)
+        const transporter = nodemailer.createTransport({
+          host: 'localhost',
+          port: 1025,
+          ignoreTLS: true,
+        });
+
+        await transporter.sendMail({
+          from: `"${fromName}" <${fromEmail}>`,
+          to,
+          subject,
+          text,
+          html,
+        });
+        this.logger.log(`Email envoyé via MailHog à ${to} : ${subject}`);
       }
-      this.logger.log(`Email envoyé via Mailjet à ${to} : ${subject}`);
     } catch (error) {
-      this.logger.error(`Échec envoi Mailjet à ${to}`, error);
-      // Ne jamais throw — les emails ne bloquent pas le flux
+      this.logger.error(`Échec envoi email à ${to}`, error);
     }
   }
 
@@ -343,5 +358,85 @@ export class NotificationsService {
     const html = this.generateEmailLayout('#10b981', body);
     const text = `Bonjour,\n\nCeci est un e-mail de test SallesConnect. Tout fonctionne correctement.`;
     await this.send(adminEmail, subject, html, text);
+  }
+
+  async sendVerificationEmail(to: string, firstName: string, otp: string): Promise<void> {
+    const subject = `[SallesConnect] Vérifiez votre adresse email`;
+    const frontendUrl = this.config.get<string>('FRONTEND_URL') || 'http://localhost:4200';
+    
+    const body = `
+      <p>Bonjour ${firstName},</p>
+      <p>Merci de vous être inscrit sur SallesConnect.</p>
+      <p>Votre code de vérification est :</p>
+      <div style="text-align:center; margin: 30px 0;">
+        <span style="
+          font-size: 36px;
+          font-weight: bold;
+          letter-spacing: 12px;
+          color: #1E2A3A;
+          background: #F8F9FA;
+          padding: 15px 25px;
+          border-radius: 8px;
+          border: 2px solid #E5E7EB;
+        ">${otp}</span>
+      </div>
+      <p style="color: #6B7280; font-size: 14px;">
+        Ce code est valable <strong>24 heures</strong>.<br>
+        Si vous n'avez pas créé de compte, ignorez cet email.
+      </p>
+      <div style="text-align: center;">
+        <a href="${frontendUrl}/auth/verify-email?email=${encodeURIComponent(to)}"
+           style="
+             display: inline-block;
+             background: #F5A623;
+             color: white;
+             padding: 14px 28px;
+             border-radius: 8px;
+             text-decoration: none;
+             font-weight: bold;
+             margin-top: 10px;
+           ">
+          Vérifier mon email
+        </a>
+      </div>
+    `;
+    
+    const text = `Bonjour ${firstName},\nMerci de vous être inscrit sur SallesConnect.\nVotre code de vérification est : ${otp}`;
+    await this.send(to, subject, this.generateEmailLayout('#22C55E', body), text);
+  }
+
+  async sendPasswordResetEmail(to: string, firstName: string, resetUrl: string): Promise<void> {
+    const subject = `[SallesConnect] Réinitialisation de votre mot de passe`;
+    
+    const body = `
+      <p>Bonjour ${firstName},</p>
+      <p>Vous avez demandé la réinitialisation de votre mot de passe.</p>
+      <p>Cliquez sur le bouton ci-dessous pour créer un nouveau mot de passe :</p>
+      <div style="text-align: center; margin: 30px 0;">
+        <a href="${resetUrl}"
+           style="
+             display: inline-block;
+             background: #1E2A3A;
+             color: white;
+             padding: 14px 28px;
+             border-radius: 8px;
+             text-decoration: none;
+             font-weight: bold;
+           ">
+          Réinitialiser mon mot de passe
+        </a>
+      </div>
+      <p style="color: #6B7280; font-size: 14px;">
+        Ce lien est valable <strong>1 heure</strong>.<br>
+        Si vous n'avez pas fait cette demande, ignorez cet email.<br>
+        Votre mot de passe ne sera pas modifié.
+      </p>
+      <p style="color: #EF4444; font-size: 12px;">
+        ⚠️ Ne partagez jamais ce lien avec quelqu'un d'autre.
+      </p>
+    `;
+    
+    const text = `Bonjour ${firstName},\nVous avez demandé la réinitialisation de votre mot de passe.\nLien : ${resetUrl}`;
+    await this.send(to, subject, this.generateEmailLayout('#3B82F6', body), text);
   }
 }
