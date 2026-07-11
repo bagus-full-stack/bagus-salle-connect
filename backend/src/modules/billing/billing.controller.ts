@@ -1,0 +1,91 @@
+import { Controller, Get, Post, Patch, Param, Body, Query, UseGuards, UseInterceptors, UploadedFiles } from '@nestjs/common';
+import { BillingService } from './billing.service';
+import { RejectChequeDto } from './dto/reject-cheque.dto';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Role } from '@prisma/client';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
+
+@Controller()
+@UseGuards(JwtAuthGuard, RolesGuard)
+export class BillingController {
+  constructor(private readonly billingService: BillingService) {}
+
+  @Get('billing/my-invoices')
+  getMyInvoices(@CurrentUser('id') userId: string, @Query() filters: any) {
+    return this.billingService.getMyInvoices(userId, filters);
+  }
+
+  @Get('billing/:id')
+  getInvoiceById(@Param('id') id: string, @CurrentUser('id') userId: string) {
+    return this.billingService.getInvoiceById(id, userId);
+  }
+
+  @Get('billing/:id/pdf')
+  getInvoicePdfUrl(@Param('id') id: string, @CurrentUser('id') userId: string) {
+    return this.billingService.getInvoicePdfUrl(id, userId);
+  }
+
+  @Post('billing/:id/cheque-upload')
+  @UseInterceptors(FileFieldsInterceptor([
+    { name: 'chequeFile', maxCount: 1 },
+    { name: 'idFile', maxCount: 1 }
+  ]))
+  uploadChequeDocuments(
+    @Param('id') id: string,
+    @CurrentUser('id') userId: string,
+    @UploadedFiles() files: { chequeFile?: any[], idFile?: any[] }
+  ) {
+    const chequeFile = files?.chequeFile?.[0];
+    const idFile = files?.idFile?.[0];
+    return this.billingService.uploadChequeDocuments(id, userId, chequeFile, idFile);
+  }
+
+  // --- ADMIN ---
+
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @Get('admin/billing/pending')
+  adminGetPendingPayments(@Query() filters: any) {
+    return this.billingService.adminGetPendingPayments(filters);
+  }
+
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @Get('admin/billing/unpaid')
+  adminGetUnpaidInvoices() {
+    return this.billingService.adminGetUnpaidInvoices();
+  }
+
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @Get('admin/billing/:id/document/:type')
+  getSignedDocumentUrl(
+    @Param('id') id: string,
+    @Param('type') type: 'cheque' | 'id',
+    @CurrentUser('id') adminId: string
+  ) {
+    return this.billingService.getSignedDocumentUrl(id, adminId, type);
+  }
+
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @Patch('admin/billing/:id/validate-cheque')
+  validateCheque(@Param('id') id: string, @CurrentUser('id') adminId: string) {
+    return this.billingService.validateCheque(id, adminId);
+  }
+
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @Patch('admin/billing/:id/reject-cheque')
+  rejectCheque(
+    @Param('id') id: string,
+    @CurrentUser('id') adminId: string,
+    @Body() dto: RejectChequeDto
+  ) {
+    return this.billingService.rejectCheque(id, adminId, dto.reason);
+  }
+
+  @Roles(Role.ADMIN, Role.SUPER_ADMIN)
+  @Patch('admin/billing/:id/mark-paid')
+  markAsPaid(@Param('id') id: string, @CurrentUser('id') adminId: string) {
+    return this.billingService.markAsPaid(id, adminId);
+  }
+}

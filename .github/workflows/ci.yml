@@ -1,0 +1,60 @@
+name: CI — Tests & Build
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-backend:
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: sallesconnect_test
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready
+    
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      
+      - name: Install dependencies
+        run: cd backend && npm ci
+      
+      - name: Generate Prisma client
+        run: cd backend && npx prisma generate
+      
+      - name: Run migrations (test DB)
+        run: cd backend && npx prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/sallesconnect_test
+      
+      - name: Run unit tests
+        run: cd backend && npm run test
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/sallesconnect_test
+          JWT_SECRET: test-secret-key-minimum-32-characters
+          JWT_RESET_SECRET: test-reset-secret
+      
+      - name: Run e2e tests
+        run: cd backend && npm run test:e2e
+      
+      - name: Build
+        run: cd backend && npm run build
+  
+  test-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test -- --watch=false --browsers=ChromeHeadless

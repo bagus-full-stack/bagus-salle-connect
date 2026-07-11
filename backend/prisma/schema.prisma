@@ -1,0 +1,405 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ══════════════════════════════════════
+// ENUMS
+// ══════════════════════════════════════
+
+enum Role {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum AccountType {
+  PARTICULIER
+  PROFESSIONNEL
+}
+
+enum AccountStatus {
+  ACTIVE
+  BLOCKED
+  INACTIVE
+}
+
+enum ReservationStatus {
+  PENDING_APPROVAL
+  APPROVED
+  CONFIRMED
+  REJECTED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  SUR_PLACE
+  CHEQUE
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  UNPAID
+  VALIDATING
+}
+
+enum AuditAction {
+  // Auth
+  USER_REGISTERED
+  USER_LOGIN
+  USER_LOGOUT
+  EMAIL_VERIFIED
+  PASSWORD_RESET
+  // Réservations
+  RESERVATION_CREATED
+  RESERVATION_APPROVED
+  RESERVATION_REJECTED
+  RESERVATION_CONFIRMED
+  RESERVATION_CANCELLED
+  RESERVATION_AUTO_REJECTED
+  // Paiements
+  PAYMENT_CHEQUE_UPLOADED
+  PAYMENT_CHEQUE_VALIDATED
+  PAYMENT_CHEQUE_REJECTED
+  PAYMENT_MARKED_PAID
+  DOCUMENT_ACCESS
+  // Utilisateurs
+  ACCOUNT_BLOCKED
+  ACCOUNT_UNBLOCKED
+  PENALTY_LIFTED
+  USER_ANONYMIZED
+  // RGPD
+  GDPR_EXPORT_REQUESTED
+  GDPR_DELETE_REQUESTED
+  GDPR_REQUEST_CANCELLED
+  // Admin
+  ROLE_GRANTED
+  ROLE_REVOKED
+  ROOM_CREATED
+  ROOM_UPDATED
+  ROOM_DEACTIVATED
+  SLOT_BLOCKED
+  SLOT_UNBLOCKED
+  // Système
+  UNPAID_REMINDER_SENT
+  AUTO_REJECTION_CRON
+  DOCUMENT_PURGED
+  ACCOUNT_ANONYMIZED_INACTIVITY
+  SETTINGS_UPDATED
+}
+
+enum GdprRequestType {
+  EXPORT
+  DELETE
+}
+
+enum GdprRequestStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  CANCELLED
+}
+
+enum BlockType {
+  MAINTENANCE
+  CLEANING
+  INTERNAL
+  OTHER
+}
+
+// ══════════════════════════════════════
+// MODÈLES
+// ══════════════════════════════════════
+
+model User {
+  id                  String        @id @default(cuid())
+  email               String        @unique
+  passwordHash        String
+  firstName           String
+  lastName            String
+  phone               String?
+  role                Role          @default(USER)
+  accountType         AccountType   @default(PARTICULIER)
+  status              AccountStatus @default(ACTIVE)
+  isEmailVerified     Boolean       @default(false)
+  
+  // Professionnel uniquement
+  ifu                 String?
+  rccm                String?
+  
+  // Pénalité annulation tardive
+  pendingPenalty      Boolean       @default(false)
+  penaltyCreatedAt    DateTime?     // date création pénalité (pour péremption 12 mois)
+  
+  // RGPD
+  gdprConsentAt       DateTime?
+  gdprConsentVersion  String?       @default("1.0")
+  
+  // Vérification email
+  emailVerificationToken  String?
+  emailVerificationExpiry DateTime?
+  
+  // Reset password
+  passwordResetToken  String?
+  passwordResetExpiry DateTime?
+  
+  // Blocage
+  blockedAt           DateTime?
+  blockReason         String?
+  
+  // Anonymisation
+  isAnonymized        Boolean       @default(false)
+  anonymizedAt        DateTime?
+  
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  lastLoginAt         DateTime?
+  
+  // Relations
+  reservations        Reservation[]
+  auditLogs           AuditLog[]    @relation("UserAuditLogs")
+  adminAuditLogs      AuditLog[]    @relation("AdminAuditLogs")
+  gdprRequests        GdprRequest[]
+  
+  @@map("users")
+}
+
+model Room {
+  id           String       @id @default(cuid())
+  name         String
+  description  String
+  category     String
+  capacity     Int
+  hourlyPrice  Int          // en XOF (entier)
+  halfDayPrice Int          // en XOF
+  fullDayPrice Int          // en XOF
+  contactPhone String
+  isActive     Boolean      @default(true)
+  
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  
+  // Relations
+  images       RoomImage[]
+  equipment    RoomEquipment[]
+  reservations Reservation[]
+  manualBlocks ManualBlock[]
+  
+  @@map("rooms")
+}
+
+model RoomImage {
+  id        String   @id @default(cuid())
+  roomId    String
+  url       String
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+  
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  
+  @@map("room_images")
+}
+
+model Equipment {
+  id       String          @id @default(cuid())
+  name     String          @unique
+  iconName String
+  
+  rooms    RoomEquipment[]
+  
+  @@map("equipment")
+}
+
+model RoomEquipment {
+  roomId      String
+  equipmentId String
+  
+  room        Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  equipment   Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  
+  @@id([roomId, equipmentId])
+  @@map("room_equipment")
+}
+
+model Reservation {
+  id            String            @id @default(cuid())
+  reference     String            @unique // ex: RES-2024-00847
+  userId        String
+  roomId        String
+  startDate     DateTime
+  endDate       DateTime
+  duration      Float             // en heures
+  baseAmount    Int               // en XOF
+  penaltyAmount Int               @default(0) // en XOF
+  totalAmount   Int               // en XOF
+  status        ReservationStatus @default(PENDING_APPROVAL)
+  
+  // Admin
+  rejectionReason String?
+  approvedAt      DateTime?
+  approvedBy      String?
+  confirmedAt     DateTime?
+  cancelledAt     DateTime?
+  cancelledBy     String?         // userId qui a annulé
+  
+  // Expiration (7 jours après création)
+  expiresAt       DateTime
+  
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  
+  // Relations
+  user            User            @relation(fields: [userId], references: [id])
+  room            Room            @relation(fields: [roomId], references: [id])
+  invoice         Invoice?
+  
+  @@map("reservations")
+}
+
+model Invoice {
+  id              String        @id @default(cuid())
+  invoiceNumber   String        @unique // ex: FAC-2024-00847
+  reservationId   String        @unique
+  
+  amount          Int           // en XOF
+  currency        String        @default("XOF")
+  tvaRate         Float         @default(0.18)
+  tvaAmount       Int           // en XOF
+  totalTtc        Int           // en XOF
+  
+  paymentMethod   PaymentMethod
+  paymentStatus   PaymentStatus @default(PENDING)
+  
+  // Chèque
+  chequeDocumentUrl   String?   // URL S3 chiffrée
+  idDocumentUrl       String?   // URL S3 chiffrée
+  chequeValidatedAt   DateTime?
+  chequeValidatedBy   String?
+  chequeRejectedAt    DateTime?
+  chequeRejectionReason String?
+  
+  // Relances impayés
+  reminderCount     Int         @default(0)
+  lastReminderAt    DateTime?
+  
+  paidAt            DateTime?
+  pdfUrl            String?
+  
+  emittedAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+  
+  // Relations
+  reservation       Reservation @relation(fields: [reservationId], references: [id])
+  
+  @@map("invoices")
+}
+
+model ManualBlock {
+  id                  String    @id @default(cuid())
+  roomId              String
+  startDate           DateTime
+  endDate             DateTime
+  blockType           BlockType
+  note                String?
+  isVisibleToClients  Boolean   @default(false)
+  
+  // Récurrence
+  isRecurring         Boolean   @default(false)
+  recurrencePattern   String?   // 'daily' | 'weekly'
+  recurrenceEnd       DateTime?
+  parentBlockId       String?   // pour les occurrences récurrentes
+  
+  createdBy           String    // adminId
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  
+  room                Room      @relation(fields: [roomId], references: [id])
+  
+  @@map("manual_blocks")
+}
+
+model AuditLog {
+  id          String      @id @default(cuid())
+  
+  // Qui a fait l'action
+  userId      String?     // null si SYSTEM
+  userEmail   String?
+  userRole    String?
+  isSystem    Boolean     @default(false)
+  
+  action      AuditAction
+  
+  // Sur quoi
+  targetType  String      // 'Reservation' | 'Invoice' | 'User' | 'Room' | 'Settings'
+  targetId    String?
+  
+  details     String?
+  ipAddress   String?
+  
+  createdAt   DateTime    @default(now())
+  
+  // Relations
+  user        User?       @relation("UserAuditLogs", fields: [userId], references: [id])
+  
+  @@map("audit_logs")
+}
+
+model GdprRequest {
+  id          String           @id @default(cuid())
+  userId      String
+  type        GdprRequestType
+  status      GdprRequestStatus @default(PENDING)
+  
+  requestedAt DateTime         @default(now())
+  processedAt DateTime?
+  completedAt DateTime?
+  cancelledAt DateTime?
+  
+  exportFileUrl String?        // URL du fichier d'export
+  notes         String?
+  
+  user        User             @relation(fields: [userId], references: [id])
+  
+  @@map("gdpr_requests")
+}
+
+model SystemSettings {
+  id    String @id @default("default")
+  
+  // Règles réservation
+  approvalDeadlineDays      Int    @default(7)
+  freeCancellationHours     Int    @default(24)
+  penaltyRate               Float  @default(0.10)
+  penaltyExpiryMonths       Int    @default(12)
+  
+  // Facturation
+  tvaRate                   Float  @default(0.18)
+  currency                  String @default("XOF")
+  chequeOrdre               String @default("")
+  chequeBanque              String @default("")
+  chequeAddress             String @default("")
+  
+  // Relances
+  firstReminderDays         Int    @default(1)
+  secondReminderDays        Int    @default(7)
+  maxReminders              Int    @default(2)
+  
+  // RGPD
+  documentRetentionDays     Int    @default(90)
+  inactivityAnonymizeYears  Int    @default(3)
+  gdprConsentVersion        String @default("1.0")
+  
+  // Notifications
+  senderName                String @default("SallesConnect")
+  senderEmail               String @default("noreply@sallesconnect.com")
+  replyToEmail              String @default("admin@sallesconnect.com")
+  
+  updatedAt DateTime @updatedAt
+  
+  @@map("system_settings")
+}

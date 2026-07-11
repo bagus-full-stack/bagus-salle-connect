@@ -1,0 +1,30 @@
+name: Deploy — Production
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    needs: [test-backend, test-frontend]
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Deploy backend
+        run: |
+          docker build -t sallesconnect-api ./backend
+          docker push ${{ secrets.REGISTRY }}/sallesconnect-api:latest
+          
+          ssh ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }} '
+            cd /opt/sallesconnect &&
+            docker compose pull api &&
+            docker compose up -d api &&
+            docker compose exec api npx prisma migrate deploy
+          '
+      
+      - name: Deploy frontend
+        run: |
+          npm ci && npm run build
+          # Upload dist/ vers CDN/S3/Nginx selon hébergeur
