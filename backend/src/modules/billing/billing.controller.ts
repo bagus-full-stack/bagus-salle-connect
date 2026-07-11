@@ -1,3 +1,5 @@
+import { multerConfig } from '../storage/multer.config';
+import { Throttle } from '@nestjs/throttler';
 import { Controller, Get, Post, Patch, Param, Body, Query, UseGuards, UseInterceptors, UploadedFiles } from '@nestjs/common';
 import { BillingService } from './billing.service';
 import { RejectChequeDto } from './dto/reject-cheque.dto';
@@ -6,7 +8,7 @@ import { RolesGuard } from '../../common/guards/roles.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Role } from '@prisma/client';
-import { FileFieldsInterceptor } from '@nestjs/platform-express';
+import { FilesInterceptor } from '@nestjs/platform-express';
 
 @Controller()
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -28,23 +30,20 @@ export class BillingController {
     return this.billingService.getInvoicePdfUrl(id, userId);
   }
 
-  @Post('billing/:id/cheque-upload')
-  @UseInterceptors(FileFieldsInterceptor([
-    { name: 'chequeFile', maxCount: 1 },
-    { name: 'idFile', maxCount: 1 }
-  ]))
-  uploadChequeDocuments(
-    @Param('id') id: string,
+  @Throttle({ default: { limit: 10, ttl: 3600000 } })
+  @Post('billing/cheque-upload')
+  @UseInterceptors(FilesInterceptor('files', 2, multerConfig))
+  async uploadChequeDocuments(
     @CurrentUser('id') userId: string,
-    @UploadedFiles() files: { chequeFile?: any[], idFile?: any[] }
+    @UploadedFiles() files: Express.Multer.File[],
+    @Body('invoiceId') invoiceId: string
   ) {
-    const chequeFile = files?.chequeFile?.[0];
-    const idFile = files?.idFile?.[0];
-    return this.billingService.uploadChequeDocuments(id, userId, chequeFile, idFile);
+    const chequeFile = files?.[0];
+    const idFile = files?.[1];
+    return this.billingService.uploadChequeDocuments(invoiceId, userId, chequeFile, idFile);
   }
 
   // --- ADMIN ---
-
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   @Get('admin/billing/pending')
   adminGetPendingPayments(@Query() filters: any) {

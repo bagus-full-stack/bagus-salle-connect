@@ -1,3 +1,4 @@
+import { roomImageMulterConfig } from '../storage/multer.config';
 import { Controller, Get, Post, Patch, Delete, Param, Body, Query, UseGuards, UseInterceptors, UploadedFile, ParseBoolPipe, DefaultValuePipe } from '@nestjs/common';
 import { RoomsService } from './rooms.service';
 import { CreateRoomDto } from './dto/create-room.dto';
@@ -69,7 +70,7 @@ export class RoomsController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN, Role.SUPER_ADMIN)
   @Post('admin/rooms/:id/images')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', roomImageMulterConfig))
   addImage(@Param('id') id: string, @UploadedFile() file: any) {
     return this.roomsService.addImage(id, file);
   }
